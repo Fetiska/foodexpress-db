@@ -19,43 +19,22 @@ BEGIN
 END;
 $$;
 
+-- ограничения таблицы product (FK на restaurant и product_category, CHECK на price и rating)
+-- сами отклоняют неверные значения с понятным сообщением об ошибке
 CREATE PROCEDURE fetisov_food.add_product(
-    p_product_name varchar,
+    p_name varchar,
     p_product_category_id uuid,
     p_price numeric,
     p_restaurant_id uuid,
-    p_photo_url text,
-    p_rating numeric,
     p_status fetisov_food.product_status,
-    p_description text
+    p_description text,
+    p_photo_url text DEFAULT NULL,
+    p_rating numeric DEFAULT NULL
 )
 LANGUAGE plpgsql
 SET search_path = pg_catalog, fetisov_food, exts
 AS $$
 BEGIN
-    IF NOT EXISTS (
-        SELECT 1
-          FROM fetisov_food.restaurant AS r
-         WHERE r.restaurant_id = p_restaurant_id
-    ) THEN
-        RAISE EXCEPTION 'restaurant_id % does not exist', p_restaurant_id
-            USING ERRCODE = '23503';
-    END IF;
-
-    IF NOT EXISTS (
-        SELECT 1
-          FROM fetisov_food.product_category AS pc
-         WHERE pc.product_category_id = p_product_category_id
-    ) THEN
-        RAISE EXCEPTION 'product_category_id % does not exist', p_product_category_id
-            USING ERRCODE = '23503';
-    END IF;
-
-    IF p_price < 0 THEN
-        RAISE EXCEPTION 'price must be nonnegative'
-            USING ERRCODE = '23514';
-    END IF;
-
     INSERT INTO fetisov_food.product (
         product_name,
         product_category_id,
@@ -67,7 +46,7 @@ BEGIN
         description
     )
     VALUES (
-        p_product_name,
+        p_name,
         p_product_category_id,
         p_price,
         p_restaurant_id,
@@ -96,65 +75,57 @@ AS $$
           FROM fetisov_food."order" AS o
          WHERE o.status = 'доставлен'
     ),
-    metric_rows AS (
+    restaurant_totals AS (
         SELECT d.restaurant_id,
-               'order'::text AS metric_kind,
-               d.total_amount::numeric AS amount,
-               NULL::text AS product_name,
-               NULL::numeric AS product_quantity,
-               NULL::text AS client_login,
-               NULL::bigint AS client_orders
+               sum(d.total_amount) AS total_amount,
+               avg(d.total_amount) AS avg_amount
           FROM delivered_orders AS d
-
-        UNION ALL
-
+         GROUP BY d.restaurant_id
+    ),
+    product_totals AS (
         SELECT d.restaurant_id,
-               'product'::text AS metric_kind,
-               NULL::numeric AS amount,
-               p.product_name::text AS product_name,
-               sum(os.quantity)::numeric AS product_quantity,
-               NULL::text AS client_login,
-               NULL::bigint AS client_orders
+               p.product_id,
+               p.product_name,
+               sum(os.quantity) AS quantity
           FROM delivered_orders AS d
           JOIN fetisov_food.order_structure AS os ON os.order_id = d.order_id
           JOIN fetisov_food.product AS p ON p.product_id = os.product_id
          GROUP BY d.restaurant_id, p.product_id, p.product_name
-
-        UNION ALL
-
+    ),
+    top_product AS (
+        -- DISTINCT ON берёт одну строку на ресторан; random() разрывает ничью по количеству
+        SELECT DISTINCT ON (pt.restaurant_id)
+               pt.restaurant_id,
+               pt.product_name
+          FROM product_totals AS pt
+         ORDER BY pt.restaurant_id, pt.quantity DESC, random()
+    ),
+    client_totals AS (
         SELECT d.restaurant_id,
-               'user'::text AS metric_kind,
-               NULL::numeric AS amount,
-               NULL::text AS product_name,
-               NULL::numeric AS product_quantity,
-               c.login::text AS client_login,
-               count(*)::bigint AS client_orders
+               c.client_id,
+               c.login,
+               count(*) AS order_count
           FROM delivered_orders AS d
           JOIN fetisov_food.client AS c ON c.client_id = d.client_id
          GROUP BY d.restaurant_id, c.client_id, c.login
     ),
-    restaurant_metrics AS (
-        SELECT m.restaurant_id,
-               sum(m.amount) FILTER (WHERE m.metric_kind = 'order') AS total_amount,
-               avg(m.amount) FILTER (WHERE m.metric_kind = 'order') AS avg_amount,
-               (array_agg(
-                   m.product_name
-                   ORDER BY m.product_quantity DESC, random()
-               ) FILTER (WHERE m.metric_kind = 'product'))[1] AS best_product_name,
-               (array_agg(
-                   m.client_login
-                   ORDER BY m.client_orders DESC, random()
-               ) FILTER (WHERE m.metric_kind = 'user'))[1] AS best_user
-          FROM metric_rows AS m
-         GROUP BY m.restaurant_id
+    top_client AS (
+        -- random() разрывает ничью по количеству заказов
+        SELECT DISTINCT ON (ct.restaurant_id)
+               ct.restaurant_id,
+               ct.login
+          FROM client_totals AS ct
+         ORDER BY ct.restaurant_id, ct.order_count DESC, random()
     )
     SELECT r.restaurant_name::text,
-           rm.best_product_name,
-           coalesce(rm.total_amount, 0::numeric),
-           rm.avg_amount,
-           rm.best_user
+           tp.product_name::text,
+           coalesce(rt.total_amount, 0::numeric),
+           rt.avg_amount,
+           tc.login::text
       FROM fetisov_food.restaurant AS r
-      LEFT JOIN restaurant_metrics AS rm ON rm.restaurant_id = r.restaurant_id
+      LEFT JOIN restaurant_totals AS rt ON rt.restaurant_id = r.restaurant_id
+      LEFT JOIN top_product AS tp ON tp.restaurant_id = r.restaurant_id
+      LEFT JOIN top_client AS tc ON tc.restaurant_id = r.restaurant_id
      ORDER BY r.restaurant_name, r.restaurant_id;
 $$;
 
