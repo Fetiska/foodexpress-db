@@ -25,14 +25,18 @@ CREATE TABLE fetisov_food.restaurant (
     description text NOT NULL,
     work_start time without time zone NOT NULL,
     work_end time without time zone NOT NULL,
-    company_details text NOT NULL,
+    inn varchar(10) NOT NULL,
+    ogrn varchar(13) NOT NULL,
+    settlement_account varchar(20) NOT NULL,
     rating numeric(3, 2),
     status fetisov_food.restaurant_status NOT NULL
 );
 
 CREATE TABLE fetisov_food.courier (
     courier_id uuid PRIMARY KEY DEFAULT exts.uuid_generate_v4(),
-    fio varchar(150) NOT NULL,
+    last_name varchar(50) NOT NULL,
+    first_name varchar(50) NOT NULL,
+    patronymic varchar(50) NOT NULL,
     phone_number varchar(20) NOT NULL,
     status fetisov_food.courier_status NOT NULL,
     hire_date date NOT NULL,
@@ -68,7 +72,7 @@ CREATE TABLE fetisov_food.product (
 
 CREATE TABLE fetisov_food."order" (
     order_id uuid PRIMARY KEY DEFAULT exts.uuid_generate_v4(),
-    courier_id uuid NOT NULL,
+    courier_id uuid,
     client_id uuid NOT NULL,
     address_id uuid NOT NULL,
     restaurant_id uuid NOT NULL,

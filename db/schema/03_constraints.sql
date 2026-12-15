@@ -27,15 +27,20 @@ ALTER TABLE fetisov_food.restaurant
         CHECK (length(btrim(restaurant_name)) > 0),
     ADD CONSTRAINT ck_restaurant_description_nonempty
         CHECK (length(btrim(description)) > 0),
-    ADD CONSTRAINT ck_restaurant_details_nonempty
-        CHECK (length(btrim(company_details)) > 0),
+    ADD CONSTRAINT ck_restaurant_inn CHECK (inn ~ '^[0-9]{10}$'),
+    ADD CONSTRAINT ck_restaurant_ogrn CHECK (ogrn ~ '^[0-9]{13}$'),
+    ADD CONSTRAINT ck_restaurant_settlement_account
+        CHECK (settlement_account ~ '^[0-9]{20}$'),
     ADD CONSTRAINT ck_restaurant_rating
         CHECK (rating IS NULL OR rating BETWEEN 0 AND 5),
     ADD CONSTRAINT ck_restaurant_work_hours
         CHECK (work_end > work_start);
 
 ALTER TABLE fetisov_food.courier
-    ADD CONSTRAINT ck_courier_fio_nonempty CHECK (length(btrim(fio)) > 0),
+    ADD CONSTRAINT ck_courier_name_nonempty
+        CHECK (length(btrim(last_name)) > 0
+               AND length(btrim(first_name)) > 0
+               AND length(btrim(patronymic)) > 0),
     ADD CONSTRAINT ck_courier_phone_nonempty CHECK (length(btrim(phone_number)) > 0),
     ADD CONSTRAINT ck_courier_coefficient CHECK (coefficient BETWEEN 0.1 AND 0.5),
     ADD CONSTRAINT ck_courier_dismissal_required
@@ -90,7 +95,9 @@ ALTER TABLE fetisov_food."order"
     ADD CONSTRAINT ck_order_delivery_after_order
         CHECK (delivery_timestamp IS NULL OR delivery_timestamp >= order_timestamp),
     ADD CONSTRAINT ck_delivered_order_has_delivery_time
-        CHECK (status <> 'доставлен' OR delivery_timestamp IS NOT NULL);
+        CHECK (status <> 'доставлен' OR delivery_timestamp IS NOT NULL),
+    ADD CONSTRAINT ck_order_courier_assigned
+        CHECK (status NOT IN ('в_доставке', 'доставлен') OR courier_id IS NOT NULL);
 
 ALTER TABLE fetisov_food.payment
     ADD CONSTRAINT fk_payment_order
