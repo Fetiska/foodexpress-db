@@ -1,13 +1,13 @@
 DO $$
 BEGIN
-    IF EXISTS (
+    IF NOT EXISTS (
         SELECT 1
           FROM pg_catalog.pg_roles
          WHERE rolname = 'inspector'
     ) THEN
-        ALTER ROLE inspector WITH LOGIN PASSWORD 'NetoSQL2025';
-    ELSE
         CREATE ROLE inspector LOGIN PASSWORD 'NetoSQL2025';
+    ELSE
+        RAISE NOTICE 'role inspector already exists: password and attributes left unchanged';
     END IF;
 END;
 $$;
