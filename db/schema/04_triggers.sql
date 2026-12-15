@@ -255,70 +255,53 @@ ON fetisov_food.review
 FOR EACH ROW
 EXECUTE FUNCTION fetisov_food.validate_review_target();
 
+CREATE FUNCTION fetisov_food.recalc_entity_rating(
+    p_entity_type fetisov_food.review_entity_type,
+    p_entity_id uuid
+)
+RETURNS void
+LANGUAGE plpgsql
+SET search_path = pg_catalog, fetisov_food, exts
+AS $$
+BEGIN
+    IF p_entity_type = 'блюдо' THEN
+        UPDATE fetisov_food.product AS p
+           SET rating = (
+               SELECT avg(r.rating)
+                 FROM fetisov_food.review AS r
+                WHERE r.entity_type = 'блюдо'
+                  AND r.entity_id = p_entity_id
+           )
+         WHERE p.product_id = p_entity_id;
+    ELSIF p_entity_type = 'ресторан' THEN
+        UPDATE fetisov_food.restaurant AS r
+           SET rating = (
+               SELECT avg(rv.rating)
+                 FROM fetisov_food.review AS rv
+                WHERE rv.entity_type = 'ресторан'
+                  AND rv.entity_id = p_entity_id
+           )
+         WHERE r.restaurant_id = p_entity_id;
+    END IF;
+END;
+$$;
+
 CREATE FUNCTION fetisov_food.rating_change()
 RETURNS trigger
 LANGUAGE plpgsql
 SET search_path = pg_catalog, fetisov_food, exts
 AS $$
-DECLARE
-    v_old_type fetisov_food.review_entity_type;
-    v_old_id uuid;
-    v_new_type fetisov_food.review_entity_type;
-    v_new_id uuid;
 BEGIN
-    IF TG_OP <> 'INSERT' THEN
-        v_old_type := OLD.entity_type;
-        v_old_id := OLD.entity_id;
+    -- старый объект теряет отзыв при удалении и при переносе отзыва на другой объект
+    IF TG_OP = 'DELETE'
+       OR (TG_OP = 'UPDATE'
+           AND (OLD.entity_type, OLD.entity_id) IS DISTINCT FROM (NEW.entity_type, NEW.entity_id)) THEN
+        PERFORM fetisov_food.recalc_entity_rating(OLD.entity_type, OLD.entity_id);
     END IF;
 
+    -- новый объект пересчитывается при вставке и при изменении отзыва
     IF TG_OP <> 'DELETE' THEN
-        v_new_type := NEW.entity_type;
-        v_new_id := NEW.entity_id;
-    END IF;
-
-    IF v_old_type IS NOT NULL
-       AND (v_old_type, v_old_id) IS DISTINCT FROM (v_new_type, v_new_id) THEN
-        IF v_old_type = 'блюдо' THEN
-            UPDATE fetisov_food.product AS p
-               SET rating = (
-                   SELECT avg(r.rating)
-                     FROM fetisov_food.review AS r
-                    WHERE r.entity_type = 'блюдо'
-                      AND r.entity_id = v_old_id
-               )
-             WHERE p.product_id = v_old_id;
-        ELSIF v_old_type = 'ресторан' THEN
-            UPDATE fetisov_food.restaurant AS r
-               SET rating = (
-                   SELECT avg(rv.rating)
-                     FROM fetisov_food.review AS rv
-                    WHERE rv.entity_type = 'ресторан'
-                      AND rv.entity_id = v_old_id
-               )
-             WHERE r.restaurant_id = v_old_id;
-        END IF;
-    END IF;
-
-    IF v_new_type IS NOT NULL THEN
-        IF v_new_type = 'блюдо' THEN
-            UPDATE fetisov_food.product AS p
-               SET rating = (
-                   SELECT avg(r.rating)
-                     FROM fetisov_food.review AS r
-                    WHERE r.entity_type = 'блюдо'
-                      AND r.entity_id = v_new_id
-               )
-             WHERE p.product_id = v_new_id;
-        ELSIF v_new_type = 'ресторан' THEN
-            UPDATE fetisov_food.restaurant AS r
-               SET rating = (
-                   SELECT avg(rv.rating)
-                     FROM fetisov_food.review AS rv
-                    WHERE rv.entity_type = 'ресторан'
-                      AND rv.entity_id = v_new_id
-               )
-             WHERE r.restaurant_id = v_new_id;
-        END IF;
+        PERFORM fetisov_food.recalc_entity_rating(NEW.entity_type, NEW.entity_id);
     END IF;
 
     RETURN NULL;
@@ -326,7 +309,7 @@ END;
 $$;
 
 CREATE TRIGGER rating_change
-AFTER INSERT OR UPDATE OR DELETE
+AFTER INSERT OR DELETE OR UPDATE OF entity_type, entity_id, rating
 ON fetisov_food.review
 FOR EACH ROW
 EXECUTE FUNCTION fetisov_food.rating_change();
